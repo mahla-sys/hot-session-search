@@ -57,8 +57,32 @@ def roots():
     return out
 
 
+def _ensure_db_dir():
+    default_dir = HOME / '.hotmem'
+    is_default = DB.parent == default_dir
+    existed = DB.parent.exists()
+    if os.name == 'posix' and is_default and not existed:
+        DB.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(DB.parent, 0o700)
+    else:
+        DB.parent.mkdir(parents=True, exist_ok=True)
+
+
+def _tighten_db_permissions():
+    if os.name != 'posix':
+        return
+    if not DB.exists():
+        fd = os.open(str(DB), os.O_CREAT | os.O_RDWR, 0o600)
+        os.close(fd)
+    for suffix in ('', '-wal', '-shm', '-journal'):
+        p = Path(str(DB) + suffix)
+        if p.exists():
+            os.chmod(p, 0o600)
+
+
 def connect():
-    DB.parent.mkdir(parents=True, exist_ok=True)
+    _ensure_db_dir()
+    _tighten_db_permissions()
     con = sqlite3.connect(DB)
     con.executescript('''
     CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, mtime REAL, size INT, source TEXT);
@@ -178,7 +202,7 @@ def parse(path):
 
 def ingest(quiet=False):
     lock = Path(str(DB) + '.lock')
-    DB.parent.mkdir(parents=True, exist_ok=True)         # fresh install: the lock lives next to the index
+    _ensure_db_dir()                                     # fresh install: the lock lives next to the index
     try:
         fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         os.close(fd)
@@ -229,6 +253,7 @@ def ingest(quiet=False):
     finally:
         if con is not None:
             con.close()
+        _tighten_db_permissions()
         lock.unlink(missing_ok=True)
 
 
