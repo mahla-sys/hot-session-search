@@ -77,12 +77,14 @@ def _tighten_db_permissions():
     for suffix in ('', '-wal', '-shm', '-journal'):
         p = Path(str(DB) + suffix)
         if p.exists():
-            os.chmod(p, 0o600)
+            try:
+                os.chmod(p, 0o600)
+            except OSError:
+                pass
 
 
 def connect():
     _ensure_db_dir()
-    _tighten_db_permissions()
     con = sqlite3.connect(DB)
     con.executescript('''
     CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, mtime REAL, size INT, source TEXT);
@@ -215,6 +217,7 @@ def ingest(quiet=False):
     t0, cutoff = time.time(), time.time() - DAYS * 86400
     con = None
     try:
+        _tighten_db_permissions()
         con = connect()
         ver = con.execute("SELECT value FROM meta WHERE key='index_version'").fetchone()
         stale = ver is None or ver[0] != INDEX_VERSION       # indexed by an older parse(): re-read every file
@@ -253,7 +256,6 @@ def ingest(quiet=False):
     finally:
         if con is not None:
             con.close()
-        _tighten_db_permissions()
         lock.unlink(missing_ok=True)
 
 

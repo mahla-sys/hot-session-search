@@ -64,6 +64,34 @@ class TestDatabasePermissions(unittest.TestCase):
             self.assertEqual(db_mode & 0o077, 0, f'existing db was not tightened: {oct(db_mode)}')
             self.assertEqual(dir_mode, 0o755, 'custom HOTMEM_DB parent directory permissions must not change')
 
+    def test_search_works_when_chmod_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            roots_dir = Path(tmp) / 'sessions'
+            roots_dir.mkdir()
+            db_path = Path(tmp) / 'hotmem.db'
+            self._run_ingest_under_umask022(db_path, roots_dir)
+            with mock.patch.object(hotmem, 'DB', db_path), \
+                 mock.patch.object(hotmem.os, 'chmod', side_effect=PermissionError):
+                hits, last = hotmem.search('kubernetes')
+            self.assertEqual(hits, [])
+            self.assertIsNotNone(last)
+
+    def test_db_is_private_before_sqlite_opens_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            roots_dir = Path(tmp) / 'sessions'
+            roots_dir.mkdir()
+            db_path = Path(tmp) / 'hotmem.db'
+            seen = []
+            real = hotmem.sqlite3.connect
+
+            def spy(path, *args, **kwargs):
+                seen.append(stat.S_IMODE(os.stat(path).st_mode) if os.path.exists(path) else None)
+                return real(path, *args, **kwargs)
+
+            with mock.patch.object(hotmem.sqlite3, 'connect', spy):
+                self._run_ingest_under_umask022(db_path, roots_dir)
+            self.assertEqual(seen, [0o600])
+
 
 if __name__ == '__main__':
     unittest.main()
